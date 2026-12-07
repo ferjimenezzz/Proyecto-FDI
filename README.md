@@ -83,11 +83,11 @@ Proyecto FDI/
 
 ### Prerrequisitos
 * Python 3.10 o superior (compatible con Python 3.13 / 3.14).
-* Paquetes de dependencias: `gradio` y `pillow`.
+* Paquetes de dependencias: `gradio`, `pillow`, `numpy` y `onnxruntime` (ver `requirements.txt`).
 
 ### Instalación
 ```bash
-python -m pip install gradio pillow
+python -m pip install -r requirements.txt
 ```
 
 ### Ejecución de la Aplicación
@@ -118,22 +118,41 @@ La interfaz se desplegará localmente en:
 
 ---
 
-## 6. Transición a la Fase 2 (Deep Learning)
+## 6. Fase 2: Clasificador CNN real (GC10-DET)
 
-Para incorporar un modelo real entrenado (ej. ResNet o MobileNet entrenado con la base *NEU Surface Defect Database*):
+El componente perceptual ya no es simulado: una red convolucional entrenada en Google Colab con el dataset
+**GC10-DET** (Kaggle: `zhangyunsheng/defects-class-and-location`; 2,294 fotos de lámina de acero, 10 tipos de defecto)
+se exporta a ONNX y se ejecuta con `onnxruntime` dentro de `Phase2DeepLearningClassifier`.
 
-1. En `core/classifier.py`, complete la carga de pesos en `Phase2DeepLearningClassifier`:
-   ```python
-   # Ejemplo con ONNX Runtime:
-   import onnxruntime as ort
-   self.session = ort.InferenceSession("weights/neu_classifier.onnx")
-   ```
-2. En `app.py`, reemplace la inicialización del clasificador activo:
-   ```python
-   # De:
-   ACTIVE_CLASSIFIER = MockDefectClassifier()
-   # A:
-   ACTIVE_CLASSIFIER = Phase2DeepLearningClassifier("weights/neu_classifier.onnx")
-   ```
-El pipeline de preprocesamiento, la interfaz de Gradio y el motor de triaje continuarán funcionando sin ninguna otra modificación requerida.
+* **Notebook:** `notebooks/Proyecto10_Fase2_Entrenamiento_CNN.ipynb`. Compara una CNN propia v1 (línea base), una CNN propia v2 (mejorada) y ResNet18 preentrenada.
+* **Clases (11):** Perforación, Línea de soldadura, Hueco en media luna, Mancha de agua, Mancha de aceite, Mancha sedosa, Inclusión, Picadura de laminado, Pliegue, Doblez de cintura y Superficie Conforme. La clase Conforme se obtiene de zonas de las fotos sin defectos anotados.
+* **Entrada:** tensor `(N, 1, 200, 200)` en [0, 1], exactamente el que genera `ImagePreprocessor`.
+* **Fotos grandes:** se analizan por secciones cuadradas (ventana deslizante en dos escalas) y se reporta la sección con mayor probabilidad de defecto. Sus coordenadas quedan en la auditoría JSON (`region_analizada_xyxy`).
+* **Motor de reglas:** los defectos se agrupan por severidad (Estructural, Material, Proceso y Cosmético) y se cruzan con la criticidad del componente.
 
+### Resultados (conjunto de prueba GC10, 595 recortes de fotos nunca vistas)
+| Modelo | Exactitud | F1 macro |
+|---|---|---|
+| CNN propia v1 (línea base) | ~66% (val) | 48.4% |
+| CNN propia v2 (mejorada) | 81.5% | 78.2% |
+| ResNet18 preentrenada | 88.6% | 84.8% |
+| EfficientNet-B2 (datos ampliados + TTA) | 89.2% | n/d |
+| **Ensamble CNN v2 + ResNet18 + EfficientNet-B2 + TTA (modelo activo)** | **90.9%** | **87.8%** |
+
+* **Decisión híbrida:** con un umbral de confianza de 50%, calibrado en validación, el sistema decide solo el ~87% de los casos con ~96% de exactitud. El resto se marca para revisión humana (`requires_human_authorization`).
+* **Experimento descartado:** agregar NEU (Inclusion y Pitted surface) no mejoró el resultado (90.8% contra 90.9%). La base `alex000kim/gc10det` se descartó porque es un duplicado de GC10.
+* **Archivos de pesos:** `weights/defect_classifier.onnx` (ensamble, 83.5 MB) y `weights/cnn_v2_propia.onnx` (CNN propia sola, 7.5 MB).
+
+### Activación
+1. Copie `weights/defect_classifier.onnx` y `weights/defect_classifier.json` (generados por el notebook) a la carpeta `weights/` del proyecto.
+2. Instale las dependencias: `python -m pip install -r requirements.txt`.
+3. Ejecute `python app.py`. Si los pesos existen, la app usa la CNN real automáticamente; si no, recurre al simulador de la Fase 1.
+
+
+## 7. Funciones de la interfaz (Etapa 2)
+* **Análisis automático:** al cargar la foto se clasifica sola y se generan el lote y el ID de prueba.
+* **Varios defectos por foto:** la foto se analiza por secciones; las secciones vecinas con la misma clase se unen en un solo recuadro numerado, coloreado según su prioridad. El resultado principal es el defecto más grave.
+* **Explicabilidad (CAM):** el modelo ONNX trae una segunda salida `cam` (mapa de activación de clase de ResNet18). La app la pinta como mapa de calor sobre la foto y se puede ocultar con una casilla.
+* **Alertas:** la decisión es automática con confianza ≥ 50% (~96% de exactitud); por debajo, la pieza pasa a un inspector.
+* **Bitácora persistente:** cada inspección se guarda en **Supabase**, en la tabla `inspecciones` (ver `docs/supabase_schema.sql`), con la URL y la clave publicable en `.env` (ver `.env.example`). Sin `.env`, o si falla la red, se guarda en `data/inspecciones.db` (SQLite). La pestaña *Historial guardado* muestra los registros y permite **exportar un reporte CSV**.
+* **Fotos de cada prueba:** cada foto analizada se guarda en `uploads/`: la original (`AAAAMMDD_HHMMSS_TST-xxxxx_id.png`) y la anotada (`..._resultado.png`). La base de datos registra sus rutas (`imagen_url`, `imagen_resultado_url`). En *Historial guardado*, al hacer clic en una fila se ven los resultados y las fotos de esa prueba.

@@ -109,8 +109,10 @@ class ImagePreprocessor:
         min_val = float(np.min(pixel_array))
         max_val = float(np.max(pixel_array))
 
-        # Paso 6: Verificación de subexposición o sobreexposición lumínica en la captura
-        is_poor_lighting = (mean_luminance < 30.0) or (mean_luminance > 225.0) or (std_contrast < 15.0)
+        # Paso 6: Verificación de subexposición o sobreexposición lumínica en la captura.
+        # Nota: una lámina limpia tiene naturalmente poco contraste, por eso solo se considera
+        # "captura deficiente" una imagen prácticamente plana (desviación < 3 niveles de gris).
+        is_poor_lighting = (mean_luminance < 30.0) or (mean_luminance > 225.0) or (std_contrast < 3.0)
 
         # Empaquetado de artefactos procesados
         return {

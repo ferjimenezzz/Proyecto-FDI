@@ -20,7 +20,8 @@ from core.preprocessor import ImagePreprocessor
 from core.classifier import (
     BaseDefectClassifier,
     MockDefectClassifier,
-    Phase2DeepLearningClassifier
+    Phase2DeepLearningClassifier,
+    build_default_classifier
 )
 from core.rules_engine import TriageRuleEngine
 
@@ -34,6 +35,7 @@ __all__ = [
     "BaseDefectClassifier",
     "MockDefectClassifier",
     "Phase2DeepLearningClassifier",
+    "build_default_classifier",
     "TriageRuleEngine"
 ]
 

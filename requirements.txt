@@ -1,0 +1,5 @@
+gradio
+pillow
+numpy>=1.26.0
+onnxruntime
+httpx

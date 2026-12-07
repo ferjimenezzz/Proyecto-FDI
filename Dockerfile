@@ -33,7 +33,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
     gradio==6.31.0 \
     pillow==12.3.0 \
-    numpy>=1.26.0
+    "numpy>=1.26.0" \
+    onnxruntime
 
 # Copiar el código fuente completo del proyecto
 COPY . /app

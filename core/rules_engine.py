@@ -18,7 +18,9 @@ from core.schemas import (
     ComponentCriticality,
     TriagePriority,
     DefectPrediction,
-    TriageResult
+    TriageResult,
+    DefectSeverityGroup,
+    DEFECT_SEVERITY_GROUP
 )
 
 
@@ -55,6 +57,7 @@ class TriageRuleEngine:
         """
         defect = prediction.defect_class
         confidence = prediction.confidence
+        group = DEFECT_SEVERITY_GROUP.get(defect)
         requires_human_auth = False
 
         # Regla 1: Superficie Conforme (Sin Defectos Detectados)
@@ -74,70 +77,90 @@ class TriageRuleEngine:
                     "Se solicita confirmación visual rápida por inspector en línea."
                 )
 
-        # Regla 2: Defectos Estructuralmente Críticos (Grietas y Defectos de Laminado)
-        elif defect in (DefectCategory.GRIETA, DefectCategory.DEFECTO_LAMINADO):
+        # Regla 2: Defectos estructurales (perforación, hueco en media luna, pliegue, doblez de cintura)
+        elif group == DefectSeverityGroup.ESTRUCTURAL:
             if criticality == ComponentCriticality.CRITICA:
                 priority = TriagePriority.URGENTE
                 requires_human_auth = True
                 recommendation = (
-                    "ALERTA CRÍTICA: Discontinuidad estructural profunda en componente de alta responsabilidad. "
-                    "Detener procesamiento inmediatamente. Poner lote en cuarentena y remitir a laboratorio de NDT "
-                    "(Ensayos No Destructivos por líquidos penetrantes o ultrasonido)."
+                    f"ALERTA CRÍTICA: {defect.value} detectado en componente de alta responsabilidad. "
+                    "Discontinuidad o deformación estructural de la lámina. Detener procesamiento inmediatamente, "
+                    "poner el lote en cuarentena y remitir a laboratorio de NDT (ultrasonido / líquidos penetrantes)."
                 )
             elif criticality == ComponentCriticality.MEDIA:
                 priority = TriagePriority.ALTA
                 requires_human_auth = True
                 recommendation = (
-                    "Prioridad Alta: Defecto tipo " + defect.value + " en componente de criticidad media. "
-                    "Segregar pieza del lote, detener flujo continuo y notificar al supervisor de calidad."
+                    f"Prioridad Alta: {defect.value} en componente de criticidad media. "
+                    "Segregar la sección afectada, detener flujo continuo y notificar al supervisor de calidad."
                 )
             else:  # Criticidad Baja
                 priority = TriagePriority.MEDIA
                 recommendation = (
-                    "Falla detectada en pieza no crítica. Separar pieza para inspección visual "
-                    "y evaluar posible tolerancia antes de rechazo definitivo."
+                    f"{defect.value} en pieza no crítica. Separar la sección para inspección visual "
+                    "y evaluar posible tolerancia dimensional antes de rechazo definitivo."
                 )
 
-        # Regla 3: Picaduras Superficiales / Porosidades
-        elif defect == DefectCategory.PICADURA:
+        # Regla 3: Defectos de material (inclusión, picadura de laminado)
+        elif group == DefectSeverityGroup.MATERIAL:
             if criticality == ComponentCriticality.CRITICA:
                 priority = TriagePriority.ALTA
                 requires_human_auth = True
                 recommendation = (
-                    "Picaduras detectadas en componente crítico. Posible riesgo de fatiga superficial. "
-                    "Separar espécimen para medición de profundidad con rugosímetro/perfilómetro óptico."
+                    f"{defect.value} en componente crítico. Posible concentrador de esfuerzos y riesgo de fatiga. "
+                    "Separar espécimen para medición de profundidad con rugosímetro / perfilómetro óptico."
                 )
             elif criticality == ComponentCriticality.MEDIA:
                 priority = TriagePriority.MEDIA
                 recommendation = (
-                    "Picaduras localizadas. Derivar a inspección intermedia para validar "
+                    f"{defect.value} localizada. Derivar a inspección intermedia para validar "
                     "si el defecto desaparece en la fase posterior de rectificado o pulido."
                 )
             else:
                 priority = TriagePriority.BAJA
                 recommendation = (
-                    "Picaduras menores tolerables en pieza de baja criticidad. "
+                    f"{defect.value} menor tolerable en pieza de baja criticidad. "
                     "Aprobar con observación en bitácora de lote."
                 )
 
-        # Regla 4: Rayaduras Superficiales
-        elif defect == DefectCategory.RAYADURA:
+        # Regla 4: Marcas de proceso (línea de soldadura entre bobinas)
+        elif group == DefectSeverityGroup.PROCESO:
             if criticality == ComponentCriticality.CRITICA:
                 priority = TriagePriority.ALTA
                 recommendation = (
-                    "Rayadura en componente de alta exigencia. Enviar a estación de retrabajo / pulido de precisión "
-                    "para verificar que no comprometa el sello hermético o la tolerancia geométrica."
+                    "Línea de soldadura de unión de bobinas en material para componente crítico. "
+                    "Cortar y descartar la sección de la costura antes del troquelado."
                 )
             elif criticality == ComponentCriticality.MEDIA:
                 priority = TriagePriority.MEDIA
                 recommendation = (
-                    "Rayadura superficial moderada. Derivar a estación de pulido estándar. "
+                    "Línea de soldadura detectada. Marcar la sección y verificar que el corte de "
+                    "costura se realice según el plan de producción."
+                )
+            else:
+                priority = TriagePriority.BAJA
+                recommendation = (
+                    "Línea de soldadura en pieza de baja criticidad. Registrar en bitácora y continuar flujo."
+                )
+
+        # Regla 5: Defectos cosméticos (manchas de agua, aceite o sedosas)
+        elif group == DefectSeverityGroup.COSMETICO:
+            if criticality == ComponentCriticality.CRITICA:
+                priority = TriagePriority.ALTA
+                recommendation = (
+                    f"{defect.value} en componente de alta exigencia. Enviar a estación de limpieza / desengrase "
+                    "y re-inspeccionar: la mancha puede ocultar defectos o afectar recubrimientos."
+                )
+            elif criticality == ComponentCriticality.MEDIA:
+                priority = TriagePriority.MEDIA
+                recommendation = (
+                    f"{defect.value} superficial. Derivar a limpieza estándar. "
                     "No requiere cuarentena de lote."
                 )
             else:
                 priority = TriagePriority.BAJA
                 recommendation = (
-                    "Rayadura estética no funcional. Liberar pieza para continuar con el flujo normal de producción."
+                    f"{defect.value} estética no funcional. Liberar pieza para continuar con el flujo normal de producción."
                 )
 
         # Fallback de seguridad operativa
@@ -149,11 +172,16 @@ class TriageRuleEngine:
             )
 
         # Modificador Heurístico por Umbral de Incertidumbre
-        # Si la confianza del modelo probabilístico es menor al 80%, se escala la supervisión
-        if confidence < cls.CONFIDENCE_UNCERTAINTY_THRESHOLD and priority == TriagePriority.BAJA:
-            priority = TriagePriority.MEDIA
+        # Si la confianza del modelo es menor al umbral, la decisión no se automatiza:
+        # se exige validación humana y una prioridad mínima Media.
+        # (Umbral por defecto 80%; con el modelo real se calibra en validación, ver weights/*.json)
+        if confidence < cls.CONFIDENCE_UNCERTAINTY_THRESHOLD and defect != DefectCategory.SUPERFICIE_CONFORME:
             requires_human_auth = True
-            recommendation += " [NOTA TÉCNICA: Se eleva a prioridad Media por baja certidumbre en captura de imagen]."
+            if priority == TriagePriority.BAJA:
+                priority = TriagePriority.MEDIA
+                recommendation += " [NOTA TÉCNICA: Se eleva a prioridad Media por baja certidumbre del modelo]."
+            else:
+                recommendation += " [NOTA TÉCNICA: Confianza baja del modelo; confirmar el tipo de defecto visualmente]."
 
         return TriageResult(
             defect_category=defect,

@@ -1,0 +1,31 @@
+{
+  "model": "CNN v2",
+  "test_f1_macro": 0.7818255412685364,
+  "classes": [
+    "punching_hole",
+    "welding_line",
+    "crescent_gap",
+    "water_spot",
+    "oil_spot",
+    "silk_spot",
+    "inclusion",
+    "rolled_pit",
+    "crease",
+    "waist_folding",
+    "conforme"
+  ],
+  "classes_es": [
+    "Perforación",
+    "Línea de soldadura",
+    "Hueco en media luna",
+    "Mancha de agua",
+    "Mancha de aceite",
+    "Mancha sedosa",
+    "Inclusión",
+    "Picadura de laminado",
+    "Pliegue",
+    "Doblez de cintura",
+    "Superficie Conforme (Sin Defecto)"
+  ],
+  "input": "(N,1,200,200) float32 en [0,1], escala de grises, resize bilineal"
+}

@@ -19,3 +19,13 @@ ENV/
 .idea/
 .vscode/
 *.swp
+
+# Paquetes descargados de Colab (los pesos ya se extraen en weights/)
+*.zip
+
+# Base local de respaldo
+data/
+_to_delete/
+
+# Fotos analizadas (se guardan localmente; la BD guarda su ruta)
+uploads/
