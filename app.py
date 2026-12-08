@@ -44,6 +44,8 @@ from core.classifier import BaseDefectClassifier, MockDefectClassifier, build_de
 from core.rules_engine import TriageRuleEngine
 from core.sample_generator import generate_samples
 from core.storage import InspectionRepository, new_record_id
+import ui_content as ui
+import ui_tour
 
 # ------------------------------------------------------------------------------
 # COMPONENTES DE NEGOCIO
@@ -222,27 +224,14 @@ def render_stats(stats: Dict[str, int]) -> str:
 def render_header() -> str:
     """Encabezado con la ficha del modelo activo y sus métricas de desempeño."""
     if IS_REAL_MODEL:
-        model_txt = html.escape(MODEL_META.get("model", "CNN Fase 2"))
+        model_txt = "Ensamble de 3 redes neuronales + explicabilidad CAM"
         metrics = (f"<span class='metric'><b>{_pct(GLOBAL_ACCURACY)}</b> exactitud global</span>"
                    f"<span class='metric'><b>{_pct(AUTO_ACCURACY)}</b> en decisiones automáticas</span>"
                    f"<span class='metric'><b>{_pct(1 - AUTO_COVERAGE) if AUTO_COVERAGE else '—'}</b> de casos a inspector</span>")
     else:
-        model_txt = "Simulador de Fase 1 (no se encontró weights/defect_classifier.onnx)"
+        model_txt = "Modo demostración (no se encontró weights/defect_classifier.onnx)"
         metrics = "<span class='metric'>Modo demostración</span>"
-    return f"""
-    <div class="app-header">
-      <div class="brand">
-        <div class="brand-mark">🔬</div>
-        <div>
-          <h1>Detector Inteligente de Defectos Superficiales</h1>
-          <p>UTEQ · Fundamentos de Inteligencia Artificial · Proyecto 10</p>
-        </div>
-      </div>
-      <div class="model-card">
-        <div class="model-name">🧠 {model_txt}</div>
-        <div class="metrics">{metrics}</div>
-      </div>
-    </div>"""
+    return ui.brand_bar(model_txt, metrics)
 
 
 def _colormap(v: np.ndarray) -> np.ndarray:
@@ -701,6 +690,18 @@ def on_reset_form():
     return (None, "", None, None, render_result_card(None, None), None, "{}") + _selector_updates(None)
 
 
+def on_try_example(counter_ex):
+    """Carga una foto de ejemplo distinta cada vez (para demostraciones sin fotos propias)."""
+    files = [f[0] for f in _build_sample_files()]
+    if not files:
+        return gr.update(), counter_ex
+    preferred = [f for f in files if "foto_completa" in os.path.basename(f)] + \
+                [f for f in files if "foto_completa" not in os.path.basename(f)]
+    path = preferred[(counter_ex or 0) % len(preferred)]
+    with Image.open(path) as im:
+        return im.copy(), (counter_ex or 0) + 1
+
+
 def on_clear_session():
     """Reinicia contadores y bitácora de la sesión."""
     return render_stats(EMPTY_STATS), [], [], dict(EMPTY_STATS), 0
@@ -829,55 +830,86 @@ def _build_sample_files() -> list:
 
 def build_app() -> gr.Blocks:
     """Construye la interfaz: 1 columna en celular, 2 columnas en escritorio."""
-    with gr.Blocks(title="Detector de Defectos Superficiales | UTEQ") as demo:
+    with gr.Blocks(title=f"{ui.PRODUCT_NAME} · {ui.TAGLINE}") as demo:
         current_state = gr.State(None)
         history_state = gr.State([])
         stats_state = gr.State(dict(EMPTY_STATS))
         counter_state = gr.State(0)
+        example_state = gr.State(0)
 
-        gr.HTML(render_header())
-        stats_html = gr.HTML(render_stats(EMPTY_STATS))
+        gr.HTML(render_header(), elem_classes=["bare"])
 
-        with gr.Row(equal_height=False, elem_classes=["main-row"]):
-            # ---------------- Columna izquierda: pieza ----------------
-            with gr.Column(scale=5, min_width=320):
-                gr.HTML("<div class='section-title'>📥 Pieza a inspeccionar</div>")
-                image_input = gr.Image(label="Fotografía de la pieza (se analiza al cargarla)", type="pil",
-                                       sources=["upload", "clipboard", "webcam"], height=300)
-                criticality_input = gr.Radio(choices=["Baja", "Media", "Crítica"], value="Media",
-                                             label="Criticidad del componente",
-                                             info="Si la cambias, la prioridad se recalcula al instante.")
-                with gr.Row():
-                    lot_input = gr.Textbox(label="Lote", placeholder="Se genera automáticamente", min_width=140)
-                    test_id_input = gr.Textbox(label="ID de prueba", placeholder="Automático", interactive=False,
-                                               min_width=140)
-                with gr.Row():
-                    btn_reset = gr.Button("🔄 Nueva pieza", variant="secondary")
-                    btn_clear = gr.Button("🧹 Reiniciar sesión", variant="secondary")
-                gr.Examples(examples=_build_sample_files(), inputs=[image_input],
-                            label="Imágenes de ejemplo (GC10-DET) · haz clic para analizar",
-                            examples_per_page=16)
+        with gr.Tabs(selected="inicio", elem_classes=["main-tabs"]) as main_tabs:
+            # ================= INICIO =================
+            with gr.Tab("🏠 Inicio", id="inicio"):
+                hero, rest = ui.landing_html(_pct(GLOBAL_ACCURACY), _pct(AUTO_ACCURACY),
+                                             _pct(1 - AUTO_COVERAGE) if AUTO_COVERAGE else "—").split("<!--SPLIT-->")
+                gr.HTML(hero, elem_classes=["bare"])
+                with gr.Row(elem_classes=["cta-row"]):
+                    btn_start = gr.Button("🚀 Probar ahora", variant="primary", size="lg")
+                    btn_guide = gr.Button("📘 Ver cómo se usa", variant="secondary", size="lg")
+                gr.HTML(rest, elem_classes=["bare"])
+                btn_start3 = gr.Button("🚀 Empezar a inspeccionar", variant="primary", size="lg")
 
-            # ---------------- Columna derecha: resultado ----------------
-            with gr.Column(scale=6, min_width=320):
-                result_html = gr.HTML(render_result_card(None, None))
-                region_output = gr.Image(label="Defectos detectados y mapa de calor (dónde se fijó la red)",
-                                         type="pil", interactive=False, height=320)
-                detection_selector = gr.Radio(choices=[ALL_LABEL], value=ALL_LABEL, visible=False,
-                                              label="Ver un defecto (o haz clic sobre su recuadro en la imagen)")
-                zoom_output = gr.Image(label="Acercamiento de la zona seleccionada", type="pil",
-                                       interactive=False, height=260, visible=False)
-                heatmap_toggle = gr.Checkbox(value=True, label="Mostrar mapa de calor (explicabilidad CAM)")
-                probs_output = gr.Label(label="Clases más probables", num_top_classes=3)
-                with gr.Accordion("🧾 Auditoría de la decisión (JSON)", open=False):
-                    audit_output = gr.Code(label="Trazabilidad", language="json", value="{}")
+            # ================= INSPECCIÓN =================
+            with gr.Tab("🔍 Inspección", id="inspeccion") as tab_inspeccion:
+                gr.HTML(ui.onboarding_html(), elem_classes=["bare"])
+                with gr.Row(elem_classes=["tour-row"]):
+                    btn_tour = gr.Button("🧭 Ver tutorial", variant="secondary", size="sm", scale=0, min_width=150)
+                stats_html = gr.HTML(render_stats(EMPTY_STATS), elem_classes=["bare"], elem_id="vg-stats")
+                with gr.Row(equal_height=False, elem_classes=["main-row"]):
+                    # ---------------- Columna izquierda: pieza ----------------
+                    with gr.Column(scale=5, min_width=320):
+                        gr.HTML("<div class='section-title'>📥 Pieza a inspeccionar</div>", elem_classes=["bare"])
+                        image_input = gr.Image(label="Fotografía de la pieza (se analiza al cargarla)", type="pil",
+                                               sources=["upload", "clipboard", "webcam"], height=300,
+                                               elem_id="vg-image")
+                        btn_example = gr.Button("✨ Probar con un ejemplo", variant="primary", elem_id="vg-example")
+                        criticality_input = gr.Radio(choices=["Baja", "Media", "Crítica"], value="Media",
+                                                     label="Criticidad del componente",
+                                                     info="Si la cambias, la prioridad se recalcula al instante.",
+                                                     elem_id="vg-crit")
+                        with gr.Row(elem_id="vg-ids"):
+                            lot_input = gr.Textbox(label="Lote", placeholder="Se genera automáticamente", min_width=140)
+                            test_id_input = gr.Textbox(label="ID de prueba", placeholder="Automático",
+                                                       interactive=False, min_width=140)
+                        with gr.Row(elem_id="vg-actions"):
+                            btn_reset = gr.Button("🔄 Nueva pieza", variant="secondary")
+                            btn_clear = gr.Button("🧹 Reiniciar sesión", variant="secondary")
+                        with gr.Column(elem_id="vg-gallery"):
+                            gr.Examples(examples=_build_sample_files(), inputs=[image_input],
+                                        label="Galería de ejemplos (GC10-DET) · haz clic para analizar",
+                                        examples_per_page=16)
 
-        with gr.Tabs():
-            with gr.Tab("📋 Bitácora de la sesión"):
-                history_output = gr.Dataframe(headers=HISTORY_HEADERS, value=[], interactive=False, wrap=True,
-                                              elem_classes=["history-table"])
-            with gr.Tab("🗄️ Historial guardado"):
-                storage_html = gr.HTML(storage_status())
+                    # ---------------- Columna derecha: resultado ----------------
+                    with gr.Column(scale=6, min_width=320):
+                        result_html = gr.HTML(render_result_card(None, None), elem_classes=["bare"], elem_id="vg-result")
+                        gr.HTML(ui.legend_html(AUTO_THRESHOLD), elem_classes=["bare"])
+                        region_output = gr.Image(label="Defectos detectados y mapa de calor (dónde se fijó la red)",
+                                                 type="pil", interactive=False, height=320,
+                                                 elem_id="vg-region")
+                        detection_selector = gr.Radio(choices=[ALL_LABEL], value=ALL_LABEL, visible=False,
+                                                      label="Ver un defecto (o haz clic sobre su recuadro en la imagen)")
+                        zoom_output = gr.Image(label="Acercamiento de la zona seleccionada", type="pil",
+                                               interactive=False, height=260, visible=False)
+                        heatmap_toggle = gr.Checkbox(value=True, label="Mostrar mapa de calor (explicabilidad CAM)",
+                                                     elem_id="vg-heatmap")
+                        probs_output = gr.Label(label="Clases más probables", num_top_classes=3)
+                        with gr.Accordion("🧾 Auditoría de la decisión (JSON)", open=False):
+                            audit_output = gr.Code(label="Trazabilidad", language="json", value="{}")
+
+                with gr.Accordion("📋 Bitácora de la sesión", open=False, elem_id="vg-log"):
+                    history_output = gr.Dataframe(headers=HISTORY_HEADERS, value=[], interactive=False, wrap=True,
+                                                  elem_classes=["history-table"])
+
+            # ================= CÓMO USARLA =================
+            with gr.Tab("📘 Cómo usarla", id="guia"):
+                gr.HTML(ui.guide_html(AUTO_THRESHOLD, _pct(AUTO_ACCURACY)), elem_classes=["bare"])
+                btn_start2 = gr.Button("🚀 Ir a Inspección", variant="primary", size="lg")
+
+            # ================= HISTORIAL =================
+            with gr.Tab("🗄️ Historial", id="historial"):
+                storage_html = gr.HTML(storage_status(), elem_classes=["bare"])
                 with gr.Row():
                     btn_refresh = gr.Button("🔄 Actualizar", variant="secondary", size="sm")
                     btn_export = gr.Button("📥 Exportar reporte CSV", variant="primary", size="sm")
@@ -887,16 +919,16 @@ def build_app() -> gr.Blocks:
                                          elem_classes=["history-table"])
                 gr.HTML("<div class='storage-status'>👆 Haz clic en una fila para ver los resultados y las fotos "
                         "de esa prueba (guardadas en la carpeta <code>uploads/</code>).</div>")
-                saved_card = gr.HTML()
+                saved_card = gr.HTML(elem_classes=["bare"])
                 with gr.Row(elem_classes=["main-row"]):
                     saved_result = gr.Image(label="Resultado guardado", type="pil", interactive=False, height=300)
                     saved_original = gr.Image(label="Foto original", type="pil", interactive=False, height=300)
 
-        gr.HTML("""
-        <div class="footer-text">
-            Equipo: Kevin Cruz Hernández · Montserrat Oliva Rodríguez · Citlali Vite Merino · Fernando Jiménez Ángeles<br>
-            Docente: Ernesto Chavero Navarrete · UTEQ · Fundamentos de IA · Proyecto 10
-        </div>""")
+            # ================= ACERCA DE =================
+            with gr.Tab("ℹ️ Acerca de", id="acerca"):
+                gr.HTML(ui.about_html(), elem_classes=["bare"])
+
+        gr.HTML(ui.footer_html(), elem_classes=["bare"])
 
         # ---------------- Eventos ----------------
         image_input.change(
@@ -932,6 +964,16 @@ def build_app() -> gr.Blocks:
         db_output.select(fn=on_db_select, inputs=[db_ids_state], outputs=[saved_card, saved_result, saved_original])
         demo.load(fn=on_refresh_db, inputs=[], outputs=[db_output, storage_html, db_ids_state])
 
+        for _btn in (btn_start, btn_start2, btn_start3):
+            _btn.click(fn=lambda: gr.Tabs(selected="inspeccion"), inputs=[], outputs=[main_tabs]).then(
+                fn=None, inputs=None, outputs=None, js=ui_tour.JS_AUTOSTART)
+
+        # Tutorial guiado de Inspección: se abre solo la primera vez y con el botón «Ver tutorial»
+        tab_inspeccion.select(fn=None, inputs=None, outputs=None, js=ui_tour.JS_AUTOSTART)
+        btn_tour.click(fn=None, inputs=None, outputs=None, js=ui_tour.JS_START)
+        btn_guide.click(fn=lambda: gr.Tabs(selected="guia"), inputs=[], outputs=[main_tabs])
+        btn_example.click(fn=on_try_example, inputs=[example_state], outputs=[image_input, example_state])
+
         btn_reset.click(
             fn=on_reset_form, inputs=[],
             outputs=[image_input, test_id_input, current_state, region_output, result_html, probs_output, audit_output,
@@ -945,11 +987,16 @@ def build_app() -> gr.Blocks:
     return demo
 
 
+FAVICON_PATH = os.path.join(PROJECT_DIR, "assets", "vigia_icon.png")
+
+
 if __name__ == "__main__":
     app = build_app()
     app.launch(
         server_name="127.0.0.1",
         theme=get_theme(),
-        css=CUSTOM_CSS,
+        css=CUSTOM_CSS + ui.UI_CSS + ui_tour.TOUR_CSS,
+        js=ui_tour.tour_js(),
+        favicon_path=FAVICON_PATH if os.path.exists(FAVICON_PATH) else None,
         show_error=True,
     )
